@@ -1,0 +1,200 @@
+# dsh-patchkit
+
+> 给装了却改不动的 DSH 插件打补丁：**上游不提供本地化接缝、或逻辑本身有缺陷时，唯一剩下的手段是改已安装的文件。**
+
+---
+
+## 它修好了什么
+
+这不是一个抽象的工具介绍，下面是它实际解决过的两个问题。
+
+### 用例一：面板上写着 `skill.candidates`，不是「候选技能」
+
+**症状**：`dsh-aiignore` 的面板顶部显示 `skill.candidates`、`review.empty` 这类 key 名，而不是中文。
+
+**原因**：插件**自带**中文字典，但 locale 注册在同一作用域里执行了两次，第二次把第一次的 `translate` 绑定覆盖掉了。绑不上就回退到 key 名——于是整块界面变成变量名。
+
+**上游不管**：这是预编译的浏览器 bundle，没有 locale 资源文件、没有配置接缝，改不了。
+
+**补丁做了什么**：两处替换，**一个中文字都不涉及**。
+
+```json
+{ "id": "translate-fallback", "find": "    let translate = (key) => key;…", "replace": "…" },
+{ "id": "locale-scope",      "find": "        try {\n          if (ctx.locale && …", "replace": "…" }
+```
+
+第一处让翻译失败时回退到本包字典而不是 key；第二处把 locale 注册挂到 `ctx.effect` 上，让重复加载不再互相覆盖。
+
+**结果**：面板显示中文。
+
+### 用例二：MemSearch 面板整个是英文
+
+**症状**：`@zilliz/memsearch-dsh` 的面板全是英文——`Loading skill candidates…`、`Review`、`Collapse`、`Refresh`。
+
+**原因**：更简单——**文案直接硬编码在 bundle 里**，上游就没打算做多语言。
+
+**补丁做了什么**：29 处字符串替换，纯文案。
+
+```json
+{ "find": "'Loading skill candidates…'", "replace": "'正在加载候选技能…'" },
+{ "find": "open[0] ? 'Collapse' : 'Review'),", "replace": "open[0] ? '收起' : '查看')," }
+```
+
+**结果**：面板中文化。
+
+---
+
+## 什么时候用得上
+
+| 你的情况 | 能用 |
+|---|---|
+| 某插件界面是英文，且它没有 locale 资源文件 | ✅ |
+| 某插件界面显示的是 key 名 / 变量名，而不是文案 | ✅ 而且这往往只能这么修 |
+| 某插件有逻辑缺陷，但上游长时间不修 | ✅ |
+| 环境离线，不能依赖运行时翻译 | ✅ |
+| 只是想看文档、不想改任何东西 | ✅ `patch_list` 是只读的 |
+
+**用不上的情况**：
+
+| 你的情况 | 该用什么 |
+|---|---|
+| 想让**整个界面**变中文 | 用运行时翻译插件（如 `dsh-translate`） |
+| 插件本身有 locale 资源，只是没加载 | 先去插件设置里看语言选项 |
+| 上游愿意修 | 提 issue 比打补丁好 |
+
+**和运行时翻译的区别**：
+
+| | 本工具（文件补丁） | 运行时翻译（如 dsh-translate） |
+|---|---|---|
+| 时机 | 构建时一次性写死 | 每次渲染时翻 |
+| 持久性 | 改了文件，**卸载后仍在** | 卸载即恢复 |
+| 精确度 | 精确到某一句 | 全量，可能误翻 |
+| 成本 | 一次性，之后零开销 | 每次渲染都翻 |
+| 离线 | ✅ | ❌ 需要模型路由 |
+| **能改逻辑** | ✅ | ❌ 只能翻文本 |
+| **属性文案**（`title`/`placeholder`） | ✅ 能改 | ❌ 通常不覆盖 |
+
+---
+
+## 补丁长什么样
+
+**补丁是纯数据**，落在 `~/.dsh/patchkit/patches/<id>.json`：
+
+```json
+{
+  "id": "memsearch-zh",
+  "label": "MemSearch 面板中文化",
+  "order": 10,
+  "target": "node_modules/@zilliz/memsearch-dsh/client.js",
+  "needsRestart": false,
+  "edits": [
+    { "id": "loading", "find": "'Loading skill candidates…'", "replace": "'正在加载候选技能…'" }
+  ]
+}
+```
+
+**加一个补丁 = 丢一个 JSON 文件进去**。定时任务、watcher、DSH 插件三者自动拾取，不需要改任何代码。
+
+**`target` 是相对 profile 的路径**，不写绝对路径——换个 profile 不用改补丁。
+
+---
+
+## 怎么用
+
+### 查看现有补丁
+
+```
+patch_list
+```
+
+### 应用
+
+```
+patch_apply          # 应用全部
+patch_apply { "id": "memsearch-zh" }   # 只应用一个
+patch_apply { "dry": true }            # 只看会改什么，不写盘
+```
+
+**幂等**：已经应用过的补齐返回 `already`，不会重复写入。
+
+### 回滚
+
+```
+patch_restore { "id": "memsearch-zh" }   # 回滚一个
+patch_restore { "all": true }            # 全部回滚
+```
+
+回滚用**打补丁前的原始副本**（保存在 `~/.dsh/patchkit/state/backup/`）。
+
+### 写新补丁
+
+**手工**：`patch_register`，直接给出 `find`/`replace`。
+
+**半自动**（草稿模式）：
+
+```
+patch_scan_ui            → 列出界面还是英文的插件
+patch_extract_strings    → 从目标 bundle 提取候选文案
+（agent 翻译所选条目）
+patch_draft              → 写成草稿，落在 patches/drafts/
+（人审阅、修改）
+patch_register           → 提升为正式补丁
+```
+
+**草稿永远不会被自动应用**：`loadPatches()` 只读 `patches/*.json`，不递归子目录。
+
+---
+
+## 安全边界
+
+| 机制 | 说明 |
+|---|---|
+| **上游变了就拒绝** | `find` 字符串对不上时报 `missing`，**不做“尽力匹配”**。静默改错比报错危险得多 |
+| **写前留原始副本** | 每份补丁第一次应用时，把目标文件拷到 `state/backup/` |
+| **只接受相对 target** | 补丁的 `target` 必须在 profile 内，写绝对路径或 `..` 会被拒 |
+| **干跑** | `patch_apply { dry: true }` 只回报会改什么，不写盘 |
+| **补丁是数据，不是代码** | 没有 eval、没有脚本，只做精确字符串替换 |
+
+**它改的是已安装文件**——这一点必须清楚。插件更新会覆盖你的改动，所以需要重放（watcher 或定时任务）。
+
+---
+
+## 已知限制
+
+| 限制 | 说明 |
+|---|---|
+| **依赖文件的当前形态** | 上游改一个字，对应补丁就 `missing`。这是设计选择，不是缺陷 |
+| 需要重放 | 插件更新后要重新 `patch_apply`（或由 watcher 自动做） |
+| 只处理文本替换 | 不能注入逻辑、不能改结构 |
+| 提取是启发式的 | `patch_extract_strings` 只认「多语言字典对象」形态，复杂结构提取不到时手写更快 |
+| 仅测试于 Windows | macOS / Linux 未验证 |
+
+---
+
+## 开发
+
+```
+plugin/
+├── index.js        host 半，7 个工具
+├── patchkit.mjs    12 个导出：补丁读写、应用、回滚、扫描、提取
+├── tools/smoke.mjs 冒烟测试（对每个导出真调一次）
+├── locale/          详情页标题与描述
+├── docs/DETAIL.md   详情页正文
+└── assets/icon.png
+```
+
+**改完代码必须跑冒烟**：
+
+```powershell
+node tools/smoke.mjs
+```
+
+`node --check` 只验语法，缺导入、缺常量、调用签名不匹配这三类它都查不出来。
+
+---
+
+## 许可
+
+Apache-2.0 —— 见 [LICENSE](./LICENSE)。
+
+简单说：可以自由使用、修改、分发（含商业用途），需保留版权与许可声明；提供明确专利授权；不提供任何担保。

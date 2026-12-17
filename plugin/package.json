@@ -1,0 +1,30 @@
+{
+  "name": "dsh-patchkit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Idempotent file patcher for installed DSH plugins: keep UI localizations in one place, re-apply them after updates, and refuse to guess when upstream changed.",
+  "license": "Apache-2.0",
+  "engines": {
+    "dsh": ">=0.2.0-rc.1 <0.5.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "patchkit.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "assets",
+    "tools"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

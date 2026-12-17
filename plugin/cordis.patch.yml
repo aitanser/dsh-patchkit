@@ -1,0 +1,6 @@
+# dsh bundle patch: inserts this plugin into a profile's layer stack.
+# kitPath 不再写死：index.js 优先在同目录（发布形态）找 patchkit.mjs，
+# 找不到再回退到上一级（开发形态）。
+- insert:
+    - id: patchkit
+      name: 'dsh-patchkit'

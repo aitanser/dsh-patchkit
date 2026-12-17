@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Patch kit",
+    "description": "Idempotent file patches for prebuilt plugin artifacts: patches are plain data under patches/, re-applied after a plugin update, and reported rather than guessed when upstream text changes."
+  }
+}
