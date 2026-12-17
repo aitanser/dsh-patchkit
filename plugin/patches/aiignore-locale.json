@@ -1,0 +1,20 @@
+{
+  "id": "aiignore-locale",
+  "label": "AIignore 面板本地化修复",
+  "order": 20,
+  "target": "node_modules/dsh-aiignore/client.js",
+  "needsRestart": false,
+  "syntaxCheck": true,
+  "edits": [
+    {
+      "id": "translate-fallback",
+      "find": "    let translate = (key) => key;\n    const tr = (key) => {\n      try {\n        return translate(key);\n      } catch {\n        return key;\n      }\n    };",
+      "replace": "    // Translate through the host's locale service when it answers, and through\n    // this bundle's own dictionaries otherwise. Never a raw key: a missing or\n    // half-bound locale service must not turn the panel into key names, which\n    // is what a duplicate registration used to do.\n    let translate = (key, params) => localTranslate(key, params);\n    const tr = (key, params) => {\n      try {\n        return translate(key, params);\n      } catch {\n        return localTranslate(key, params);\n      }\n    };\n\n    /** The page language the host keeps in sync, else the browser's. */\n    function bundledLanguage() {\n      const tag = (typeof document !== 'undefined' && document !== null\n        && document.documentElement !== null && document.documentElement !== undefined\n        && document.documentElement.lang)\n        || (typeof navigator !== 'undefined' && navigator !== null && navigator.language)\n        || 'en';\n      return String(tag).toLowerCase().startsWith('zh') ? 'zh' : 'en';\n    }\n\n    /** One key from this bundle's copy, for a host that serves no locale seat. */\n    function localTranslate(key, params) {\n      const dict = bundledLanguage() === 'zh' ? COPY.zh : COPY.en;\n      const template = dict !== undefined && dict[key] !== undefined\n        ? dict[key]\n        : (COPY.en[key] !== undefined ? COPY.en[key] : key);\n      return params === undefined ? template : fill(template, params);\n    }"
+    },
+    {
+      "id": "locale-scope",
+      "find": "        try {\n          if (ctx.locale && typeof ctx.locale.register === 'function') {\n            ctx.locale.register(NS, COPY);\n            translate = ctx.locale.bind(NS);\n          }\n        } catch {\n          // No locale service: the panel keeps its English strings.\n        }",
+      "replace": "        // Owned by this half's scope, so a client reload disposes its\n        // dictionaries with it. A load that finds the namespace already taken\n        // (the previous scope still alive, or a second instance) keeps the\n        // existing owner — same copy — instead of losing the translate binding\n        // and rendering raw keys.\n        try {\n          if (ctx.locale && typeof ctx.locale.register === 'function') {\n            try {\n              if (typeof ctx.effect === 'function') {\n                ctx.effect(() => ctx.locale.register(NS, COPY), 'dsh-aiignore: dictionaries');\n              } else {\n                ctx.locale.register(NS, COPY);\n              }\n            } catch {\n              try {\n                ctx.locale.register(NS, COPY);\n              } catch {\n                // Another load owns the namespace; its dictionaries answer.\n              }\n            }\n            const bound = ctx.locale.bind(NS);\n            translate = (key, params) => {\n              let text;\n              try {\n                text = bound(key, params);\n              } catch {\n                text = undefined;\n              }\n              if (typeof text === 'string' && text !== '' && text !== key) return text;\n              return localTranslate(key, params);\n            };\n          }\n        } catch {\n          // No locale service: the panel falls back to its bundled dictionaries.\n        }"
+    }
+  ]
+}

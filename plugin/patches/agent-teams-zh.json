@@ -1,0 +1,20 @@
+{
+  "id": "agent-teams-zh",
+  "label": "agent-teams 命令描述中文化",
+  "order": 30,
+  "target": "node_modules/@nanmicoder/dsh-agent-teams/lib/command.js",
+  "needsRestart": true,
+  "syntaxCheck": false,
+  "edits": [
+    {
+      "id": "description",
+      "find": "description: 'run a goal with a multi-agent team (you become the captain)',",
+      "replace": "description: '用多智能体团队执行目标（你担任队长）',"
+    },
+    {
+      "id": "profile-description",
+      "find": "description: `run a goal with the AgentTeams ${profileName} profile`,",
+      "replace": "description: `使用 AgentTeams 的 ${profileName} 配置执行目标`,"
+    }
+  ]
+}

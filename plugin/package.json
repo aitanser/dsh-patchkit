@@ -14,6 +14,7 @@
   "files": [
     "index.js",
     "patchkit.mjs",
+    "patches",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",

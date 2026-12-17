@@ -1,0 +1,15 @@
+{
+  "id": "dshmarket-zh",
+  "label": "find-plugin 命令描述中文化",
+  "order": 31,
+  "target": "node_modules/dshmarket/lib/find-plugin.js",
+  "needsRestart": true,
+  "syntaxCheck": false,
+  "edits": [
+    {
+      "id": "description",
+      "find": "description: '用一句话在插件市场里找插件（用你的模型挑选） / Describe what you want; your model picks plugins from the market',",
+      "replace": "description: '用一句话在插件市场里找插件（由你的模型挑选）',"
+    }
+  ]
+}

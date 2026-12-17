@@ -1,0 +1,126 @@
+{
+  "id": "memsearch-zh",
+  "label": "MemSearch 面板中文化",
+  "order": 10,
+  "target": "node_modules/@zilliz/memsearch-dsh/client.js",
+  "needsRestart": false,
+  "syntaxCheck": false,
+  "edits": [
+    {
+      "find": "title: 'MemSearch skill candidates — click to review'",
+      "replace": "title: 'MemSearch 候选技能 · 点击查看'"
+    },
+    {
+      "find": "'Loading skill candidates…'",
+      "replace": "'正在加载候选技能…'"
+    },
+    {
+      "find": "' skill candidate' + (pending.length === 1 ? '' : 's') + ' awaiting review',",
+      "replace": "' 个候选技能待审阅',"
+    },
+    {
+      "find": "' (installed ' + installed + ' · total ' + visible.length + ')'",
+      "replace": "'（已安装 ' + installed + ' · 共 ' + visible.length + '）'"
+    },
+    {
+      "find": "open[0] ? 'Collapse' : 'Review'),",
+      "replace": "open[0] ? '收起' : '展开'),"
+    },
+    {
+      "find": "load() } }, 'Refresh'),",
+      "replace": "load() } }, '刷新'),"
+    },
+    {
+      "find": "setCollapsed(true) } }, 'Hide')",
+      "replace": "setCollapsed(true) } }, '隐藏')"
+    },
+    {
+      "find": "'Skill candidates'),",
+      "replace": "'候选技能'),"
+    },
+    {
+      "find": "'Review opens in the conversation · Install runs in the background')",
+      "replace": "'审阅在对话中进行 · 安装在后台执行')"
+    },
+    {
+      "find": "' · seen ' + c.occurrences + (c.occurrences === 1 ? ' time' : ' times'),",
+      "replace": "' · 出现 ' + c.occurrences + ' 次',"
+    },
+    {
+      "find": "' · installed to ' + c.installedPaths[0]",
+      "replace": "' · 已安装到 ' + c.installedPaths[0]"
+    },
+    {
+      "find": "'from ',",
+      "replace": "'来自 ',"
+    },
+    {
+      "find": "h('span', { className: 'msr-tag ' + c.status }, c.status))",
+      "replace": "h('span', { className: 'msr-tag ' + c.status }, c.status === 'candidate' ? '候选' : c.status === 'installed' ? '已安装' : '其他'))"
+    },
+    {
+      "find": "}, 'Review')",
+      "replace": "}, '提交审阅')"
+    },
+    {
+      "find": "}, 'Install')",
+      "replace": "}, '安装')"
+    },
+    {
+      "find": "}, 'Dismiss')",
+      "replace": "}, '忽略')"
+    },
+    {
+      "find": "loading ? 'Loading…' : 'No skill candidates.')",
+      "replace": "loading ? '加载中…' : '暂无候选技能。')"
+    },
+    {
+      "find": "'Installation is a manual step (memsearch skills install) and is never automatic. Target directory follows plugins.dsh.memory_to_skill.paths, defaulting to ~/.agents/skills.'",
+      "replace": "'安装需手动执行（memsearch skills install），不会自动触发。目标目录跟随 plugins.dsh.memory_to_skill.paths 配置，默认为 ~/.agents/skills。'"
+    },
+    {
+      "find": "text: 'Review queued for ' + name + ' — the agent will pick it up on the next turn.'",
+      "replace": "text: '已将 ' + name + ' 加入审阅队列，智能体将在下一轮处理。'"
+    },
+    {
+      "find": "text: 'Installing ' + name + ' to ' + r.data.target + ' in the background.'",
+      "replace": "text: '正在后台安装 ' + name + ' 到 ' + r.data.target + '…'"
+    },
+    {
+      "find": "'could not open directory'",
+      "replace": "'无法打开该目录'"
+    },
+    {
+      "find": "text: 'Opening ' + r.data.path + ' in your file manager…'",
+      "replace": "text: '正在文件管理器中打开 ' + r.data.path + '…'"
+    },
+    {
+      "find": " + ' — open the folder manually to browse it.'",
+      "replace": " + '，请手动打开该文件夹查看内容。'"
+    },
+    {
+      "find": "'request failed'",
+      "replace": "'请求失败'"
+    },
+    {
+      "find": "'list failed'",
+      "replace": "'读取目录失败'"
+    },
+    {
+      "find": "'read failed'",
+      "replace": "'读取文件失败'"
+    },
+    {
+      "find": "'File type .' + ext + ' is not supported for preview (read-only .md/.json/.txt/.toml and similar text).'",
+      "replace": "'无法预览 .' + ext + ' 文件（只读；支持 .md/.json/.txt/.toml 等文本格式）。'"
+    },
+    {
+      "find": "'Select a file to preview its contents (read-only).'",
+      "replace": "'在左侧选择文件即可预览内容（只读）。'"
+    },
+    {
+      "find": "'Loading…'",
+      "replace": "'加载中…'"
+    }
+  ]
+}
