@@ -78,7 +78,7 @@
 
 ## 补丁长什么样
 
-**补丁是纯数据**，落在 `~/.dsh/patchkit/patches/<id>.json`：
+**补丁是纯数据**，一个补丁一个 `<id>.json`。目录按优先级取：包自带 `patches/` 时用它（补丁随包发布，换机不丢），否则回退到 `~/.dsh/patchkit/patches/`：
 
 ```json
 {

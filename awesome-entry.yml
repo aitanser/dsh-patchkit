@@ -1,0 +1,7 @@
+url: https://github.com/aitanser/dsh-patchkit
+name: aitanser/dsh-patchkit
+category: tools
+description:
+  en: 'Patch installed DSH plugins that ship a prebuilt bundle with no locale seam. Patches are plain JSON data, replayed after upstream updates, and report missing instead of guessing when the source changes; saved originals make every patch reversible.'
+  zh: '给「没有 locale 接缝」的预编译插件打精确补丁。补丁是纯 JSON 数据，插件更新后可重放；上游改动导致对不上时报 missing 而不是硬改；保留原始副本，任何补丁都能回滚。'
+icon: https://raw.githubusercontent.com/aitanser/dsh-patchkit/main/plugin/assets/icon.png
