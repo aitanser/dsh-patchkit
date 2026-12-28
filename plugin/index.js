@@ -10,7 +10,8 @@
  * disk on every call, so a newly registered patch is live on the next tool call.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -108,6 +109,113 @@ export function apply(ctx, config) {
           error: patch.__error ?? null,
         }))
         return { profileDir: dir, patches }
+      },
+    }),
+  )
+
+  // Why the install can sit stale for weeks: the dependency is a fixed
+  // `releases/latest/download/...tgz` URL, so the specifier never changes and
+  // pnpm sees nothing to resolve. Content is not addressable, therefore the
+  // installed version is unknowable from the outside. This tool makes that
+  // identity visible — package version plus a digest over the files that
+  // actually ship — and names the release it should be compared against.
+  ctx.effect(() =>
+    ctx.tools.register({
+      name: 'patch_versions',
+      description:
+        'Report the installed dsh-patchkit version and a content digest over the files it ships, plus the latest GitHub release when reachable. Use when a patch seems absent, a bundle looks stale, or an upgrade was published but never took effect.',
+      parameters: {
+        type: 'object',
+        properties: {
+          offline: {
+            type: 'boolean',
+            description: 'Skip the GitHub lookup and report only the installed identity.',
+          },
+        },
+        additionalProperties: false,
+      },
+      output: textOutput({
+        type: 'object',
+        properties: {
+          version: { type: 'string' },
+          contentDigest: { type: 'string' },
+          patches: { type: 'number' },
+          status: { type: 'string' },
+          remote: { type: 'object' },
+          hint: { type: 'string' },
+        },
+      }),
+      execute: async (args) => {
+        const pkg = JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8'))
+        const patchNames = readdirSync(join(HERE, 'patches'))
+          .filter((file) => file.endsWith('.json'))
+          .sort()
+        // Digest covers what ships and can affect behaviour; README and locale
+        // text are deliberately out of it, so a docs-only release keeps its
+        // content identity and only the version number moves.
+        const shipped = ['index.js', 'patchkit.mjs', ...patchNames.map((n) => `patches/${n}`)]
+        const hash = createHash('sha256')
+        for (const file of shipped) {
+          hash.update(`${file}\0`)
+          hash.update(readFileSync(join(HERE, file)))
+          hash.update('\0')
+        }
+        const local = {
+          version: String(pkg.version ?? 'unknown'),
+          contentDigest: hash.digest('hex').slice(0, 16),
+          patches: patchNames.length,
+        }
+
+        if (args !== null && typeof args === 'object' && args.offline === true) {
+          return { ...local, status: 'local-only' }
+        }
+
+        let remote = null
+        try {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 5000)
+          const res = await fetch('https://api.github.com/repos/aitanser/dsh-patchkit/releases/latest', {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'dsh-patchkit' },
+          })
+          clearTimeout(timer)
+          if (res.ok) {
+            const release = await res.json()
+            const tag = String(release.tag_name ?? '').replace(/^v/, '')
+            const asset = Array.isArray(release.assets)
+              ? release.assets.find((item) => typeof item?.name === 'string' && item.name.endsWith('.tgz'))
+              : undefined
+            remote = {
+              version: tag === '' ? null : tag,
+              publishedAt: release.published_at ?? null,
+              assetDigest: typeof asset?.digest === 'string' ? asset.digest : null,
+              assetUrl:
+                typeof asset?.browser_download_url === 'string' ? asset.browser_download_url : null,
+            }
+          }
+        } catch {
+          remote = null
+        }
+
+        if (remote === null || remote.version === null) {
+          return {
+            ...local,
+            status: 'unknown',
+            hint: 'GitHub 不可达，无法判断是否有新版。这只表示查不到，不代表已是最新。',
+          }
+        }
+        if (remote.version === local.version) {
+          return { ...local, remote, status: 'current' }
+        }
+        return {
+          ...local,
+          remote,
+          status: 'stale',
+          hint:
+            `安装的是 ${local.version}，最新是 ${remote.version}。依赖是固定 URL，` +
+            'pnpm 看到 specifier 没变就不会重新下载：在该 profile 执行 pnpm install --force' +
+            '（或先删掉 node_modules/dsh-patchkit 再 pnpm install），然后重启 DSH。',
+        }
       },
     }),
   )

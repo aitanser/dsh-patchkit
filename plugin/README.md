@@ -107,6 +107,41 @@
 patch_list
 ```
 
+### 确认装的是哪一份
+
+```
+patch_versions            # 本地身份 + GitHub 最新版对比
+patch_versions { "offline": true }   # 只报本地，不联网
+patch_versions
+```
+
+**为什么需要这个工具**：本插件的依赖是固定地址
+`releases/latest/download/dsh-patchkit.tgz`。发布新版后地址不变、内容变了，
+而 `pnpm-lock.yaml` 里记的 `version` 也是这同一个 URL、没有内容哈希——
+于是 pnpm 认为「已满足」，跳过下载。结果是**装了新版却仍是旧版**，而且
+从外面看不出来。这不是 pnpm 的 bug，是固定 URL 依赖的固有代价：
+内容不可寻址，版本就不可知。
+
+它报告三样东西：
+
+| 字段 | 含义 |
+| --- | --- |
+| `version` | 包内 `package.json` 的版本 |
+| `contentDigest` | 对实际发货文件（`index.js`、`patchkit.mjs`、`patches/*.json`）算的 sha256 前 16 位。**同版本号但内容不同时，它也会变** |
+| `status` | `current` / `stale` / `unknown`（GitHub 不可达）/ `local-only`（`offline: true`） |
+
+`status` 为 `stale` 时，`hint` 会给出该执行的重装命令。要点是**必须强制重装**，
+普通 `pnpm install` 不会动它：
+
+```
+pnpm install --force
+# 或
+rm -rf node_modules/dsh-patchkit && pnpm install
+```
+
+然后重启 DSH。报问题时附上 `contentDigest`，维护者就能确认你装的是哪一份，
+不用再靠版本号猜。
+
 ### 应用
 
 ```
