@@ -4,6 +4,11 @@
   "type": "module",
   "description": "Idempotent file patcher for installed DSH plugins: keep UI localizations in one place, re-apply them after updates, and refuse to guess when upstream changed.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aitanser/dsh-patchkit.git",
+    "directory": "plugin"
+  },
   "engines": {
     "dsh": ">=0.2.0-rc.1 <0.5.0"
   },
