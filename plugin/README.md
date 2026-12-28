@@ -1,6 +1,8 @@
 # dsh-patchkit
 
-> 给装了却改不动的 DSH 插件打补丁：**上游不提供本地化接缝、或逻辑本身有缺陷时，唯一剩下的手段是改已安装的文件。**
+> Patch installed DSH plugins that are otherwise unchangeable — **localize a UI that hardcodes its strings, or keep a plugin running after a DSH upgrade while its author catches up.**
+>
+> 给装了却改不动的 DSH 插件打补丁：**上游不提供本地化接缝、或 DSH 升级后它还没跟上时，唯一剩下的手段是改已安装的文件。**
 
 ---
 
@@ -42,12 +44,27 @@
 
 **结果**：面板中文化。
 
+### 用例三：DSH 升到 0.4 之后，插件整个失灵
+
+**症状**：`dsh-aiignore` 找不到工作区目录，`dsh-notify-plugin` 的通知列表为空，`@nanmicoder/dsh-agent-teams` 的帮助中心直接抛错。
+
+**原因**：DSH 0.4 移除了 `Workspace.path`——主目录搬进了 workspace 的 `environments` 表，记录里只剩 `defaultEnvironmentId`。这几个插件仍在读 `workspace.path`，拿到 `undefined`，后面 `fs.statSync(undefined)` 就炸。
+
+**上游不管**：作者还没跟到 0.4，而报错信息（`path must be of type string`）不会告诉你是宿主改了结构。
+
+**补丁做了什么**：在插件内部补一个 `workspaceDirectoryOf(workspace)`，从 `environments` 表把目录解出来，替掉所有 `.path` 读法。`dsh-aiignore` 一处、`dsh-notify-plugin` 一处、`dsh-agent-teams` 四处。
+
+**结果**：三个插件在 0.4.0-rc.1 上恢复运行，不必等作者发版，也不必回滚宿主。
+
+> 这类补丁只改**取目录的方式**，不碰插件业务逻辑。等作者发了正式适配版，在 `patch_list` 里停用对应补丁即可。
+
 ---
 
 ## 什么时候用得上
 
 | 你的情况 | 能用 |
 |---|---|
+| **DSH 升级后某插件报错 / 功能失灵，作者还没适配** | ✅ 见上方用例三 |
 | 某插件界面是英文，且它没有 locale 资源文件 | ✅ |
 | 某插件界面显示的是 key 名 / 变量名，而不是文案 | ✅ 而且这往往只能这么修 |
 | 某插件有逻辑缺陷，但上游长时间不修 | ✅ |
