@@ -142,6 +142,31 @@ rm -rf node_modules/dsh-patchkit && pnpm install
 然后重启 DSH。报问题时附上 `contentDigest`，维护者就能确认你装的是哪一份，
 不用再靠版本号猜。
 
+#### `status` 报 `unknown` 怎么办
+
+`unknown` 只表示**查不到**，不代表已是最新。两种常见原因：
+
+1. **本机证书链不被 Node 信任**。私有 CA 或企业代理环境下，Node 内置 CA 不认系统
+   证书，`fetch` 会抛 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`。工具会自动回退到 `gh`
+   CLI（它有自己的 TLS 栈）；`gh` 也没装或没登录时，结果仍是 `unknown`。
+2. **网络不通**：离线、代理未生效、DNS 解析失败。
+
+排查三步：
+
+```sh
+# 1. 直连能不能通
+node -e "fetch('https://api.github.com/repos/aitanser/dsh-patchkit/releases/latest').then(r=>console.log(r.status)).catch(e=>console.log(e.cause?.code))"
+
+# 2. 加系统 CA 再试
+node --use-system-ca -e "…同上…"
+
+# 3. gh 是否可用
+gh api repos/aitanser/dsh-patchkit/releases/latest --jq .tag_name
+```
+
+若第 2 步能通，就是 CA 问题：用 `NODE_OPTIONS=--use-system-ca` 启动 DSH，或确保
+`gh` 已完成 `gh auth login`——工具会自己走回退，不需要改任何配置。
+
 ### 应用
 
 ```

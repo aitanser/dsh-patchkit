@@ -10,10 +10,14 @@
  * disk on every call, so a newly registered patch is live on the next tool call.
  */
 
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 export const name = 'dsh-patchkit'
 export const inject = ['tools']
@@ -171,6 +175,7 @@ export function apply(ctx, config) {
         }
 
         let remote = null
+        let fetchError = null
         try {
           const controller = new AbortController()
           const timer = setTimeout(() => controller.abort(), 5000)
@@ -179,29 +184,23 @@ export function apply(ctx, config) {
             headers: { 'User-Agent': 'dsh-patchkit' },
           })
           clearTimeout(timer)
-          if (res.ok) {
-            const release = await res.json()
-            const tag = String(release.tag_name ?? '').replace(/^v/, '')
-            const asset = Array.isArray(release.assets)
-              ? release.assets.find((item) => typeof item?.name === 'string' && item.name.endsWith('.tgz'))
-              : undefined
-            remote = {
-              version: tag === '' ? null : tag,
-              publishedAt: release.published_at ?? null,
-              assetDigest: typeof asset?.digest === 'string' ? asset.digest : null,
-              assetUrl:
-                typeof asset?.browser_download_url === 'string' ? asset.browser_download_url : null,
-            }
-          }
-        } catch {
-          remote = null
+          if (res.ok) remote = readRelease(await res.json())
+          else fetchError = `HTTP ${res.status}`
+        } catch (cause) {
+          fetchError = describeFetchError(cause)
         }
+
+        // Node 内置 CA 不认私有 CA 链是常见失败形态；`gh` 用自己的 TLS 栈，能通就由它补上。
+        if (remote === null) remote = await readReleaseViaGh()
 
         if (remote === null || remote.version === null) {
           return {
             ...local,
             status: 'unknown',
-            hint: 'GitHub 不可达，无法判断是否有新版。这只表示查不到，不代表已是最新。',
+            hint:
+              (fetchError === null ? '' : `直连 GitHub 失败（${fetchError}），`) +
+              'gh CLI 也没补上。这只表示查不到，不代表已是最新；' +
+              '若长期如此，多半是本机证书链未被 Node 信任，可用 NODE_OPTIONS=--use-system-ca 启动，或装好已登录的 gh。',
           }
         }
         if (remote.version === local.version) {
@@ -491,4 +490,56 @@ export function apply(ctx, config) {
       },
     }),
   )
+}
+
+/**
+ * Shape one GitHub release payload into the fields `patch_versions` reports.
+ *
+ * Kept separate from the two fetch paths so both produce identical output: the
+ * direct API call and the `gh` fallback differ only in how bytes arrive.
+ */
+function readRelease(release) {
+  if (release === null || typeof release !== 'object') return null
+  const tag = String(release.tag_name ?? '').replace(/^v/, '')
+  const asset = Array.isArray(release.assets)
+    ? release.assets.find((item) => typeof item?.name === 'string' && item.name.endsWith('.tgz'))
+    : undefined
+  return {
+    version: tag === '' ? null : tag,
+    publishedAt: release.published_at ?? null,
+    assetDigest: typeof asset?.digest === 'string' ? asset.digest : null,
+    assetUrl: typeof asset?.browser_download_url === 'string' ? asset.browser_download_url : null,
+  }
+}
+
+/** One-line reason for a failed fetch, including the underlying TLS/proxy cause. */
+function describeFetchError(cause) {
+  const code = cause !== null && typeof cause === 'object' ? cause?.cause?.code : undefined
+  const message = cause instanceof Error ? cause.message : String(cause)
+  if (code === 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' || code === 'SELF_SIGNED_CERT_IN_CHAIN') {
+    return `证书链不被 Node 信任（${code}）`
+  }
+  return code === undefined ? message : `${message}（${code}）`
+}
+
+/**
+ * Ask the GitHub CLI for the latest release.
+ *
+ * Node's built-in CA store does not include a private CA chain, and this plugin
+ * cannot change how the host process was started. `gh` brings its own TLS stack
+ * and is normally already authenticated on a developer machine, so it answers
+ * where `fetch` cannot. Failure here is not an error — it just means the version
+ * stays unknowable, which `patch_versions` already reports honestly.
+ */
+async function readReleaseViaGh() {
+  try {
+    const { stdout } = await execFileAsync(
+      'gh',
+      ['api', 'repos/aitanser/dsh-patchkit/releases/latest'],
+      { timeout: 8000, windowsHide: true, maxBuffer: 1024 * 1024 },
+    )
+    return readRelease(JSON.parse(stdout))
+  } catch {
+    return null
+  }
 }
