@@ -78,7 +78,7 @@
 
 ## 补丁长什么样
 
-**补丁是纯数据**，一个补丁一个 `<id>.json`。目录按优先级取：包自带 `patches/` 时用它（补丁随包发布，换机不丢），否则回退到 `~/.dsh/patchkit/patches/`：
+**补丁是纯数据**，落在 `~/.dsh/patchkit/patches/<id>.json`：
 
 ```json
 {
@@ -106,6 +106,66 @@
 ```
 patch_list
 ```
+
+### 确认装的是哪一份
+
+```
+patch_versions            # 本地身份 + GitHub 最新版对比
+patch_versions { "offline": true }   # 只报本地，不联网
+patch_versions
+```
+
+**为什么需要这个工具**：本插件的依赖是固定地址
+`releases/latest/download/dsh-patchkit.tgz`。发布新版后地址不变、内容变了，
+而 `pnpm-lock.yaml` 里记的 `version` 也是这同一个 URL、没有内容哈希——
+于是 pnpm 认为「已满足」，跳过下载。结果是**装了新版却仍是旧版**，而且
+从外面看不出来。这不是 pnpm 的 bug，是固定 URL 依赖的固有代价：
+内容不可寻址，版本就不可知。
+
+它报告三样东西：
+
+| 字段 | 含义 |
+| --- | --- |
+| `version` | 包内 `package.json` 的版本 |
+| `contentDigest` | 对实际发货文件（`index.js`、`patchkit.mjs`、`patches/*.json`）算的 sha256 前 16 位。**同版本号但内容不同时，它也会变** |
+| `status` | `current` / `stale` / `unknown`（GitHub 不可达）/ `local-only`（`offline: true`） |
+
+`status` 为 `stale` 时，`hint` 会给出该执行的重装命令。要点是**必须强制重装**，
+普通 `pnpm install` 不会动它：
+
+```
+pnpm install --force
+# 或
+rm -rf node_modules/dsh-patchkit && pnpm install
+```
+
+然后重启 DSH。报问题时附上 `contentDigest`，维护者就能确认你装的是哪一份，
+不用再靠版本号猜。
+
+#### `status` 报 `unknown` 怎么办
+
+`unknown` 只表示**查不到**，不代表已是最新。两种常见原因：
+
+1. **本机证书链不被 Node 信任**。私有 CA 或企业代理环境下，Node 内置 CA 不认系统
+   证书，`fetch` 会抛 `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`。工具会自动回退到 `gh`
+   CLI（它有自己的 TLS 栈）；`gh` 也没装或没登录时，结果仍是 `unknown`。
+2. **网络不通**：离线、代理未生效、DNS 解析失败。
+
+排查三步：
+
+```sh
+# 1. 直连能不能通
+node -e "fetch('https://api.github.com/repos/aitanser/dsh-patchkit/releases/latest').then(r=>console.log(r.status)).catch(e=>console.log(e.cause?.code))"
+
+# 2. 加系统 CA 再试
+node --use-system-ca -e "…同上…"
+
+# 3. gh 是否可用
+gh api repos/aitanser/dsh-patchkit/releases/latest --jq .tag_name
+```
+
+若第 2 步能通，就是 CA 问题：用 `NODE_OPTIONS=--use-system-ca` 启动 DSH，或确保
+`gh` 已完成 `gh auth login`——工具会自己走回退，不需要改任何配置。
 
 ### 应用
 
