@@ -1,0 +1,15 @@
+{
+  "id": "notify-04-compat",
+  "label": "notify 0.4 兼容：工作区列表改从 environments 取目录",
+  "order": 130,
+  "target": "node_modules/dsh-notify-plugin/lib/host-interaction.js",
+  "needsRestart": true,
+  "syntaxCheck": true,
+  "edits": [
+    {
+      "id": "list-workspaces",
+      "find": "            return registry.list().flatMap((workspace) => {\n                const workspaceId = workspace?.id === undefined ? undefined : String(workspace.id);\n                if (workspaceId === undefined || workspace?.path === undefined)\n                    return [];\n                return [{\n                        workspaceId,\n                        path: workspace.path,\n                        title: workspace.title ?? workspace.path,\n                        sessionIds: [...(workspace.sessionIds ?? [])].map(String),\n                    }];",
+      "replace": "            return registry.list().flatMap((workspace) => {\n                const workspaceId = workspace?.id === undefined ? undefined : String(workspace.id);\n                let dirPath = typeof workspace?.path === 'string' ? workspace.path : undefined;\n                if (dirPath === undefined) {\n                    const environments = registry.environments;\n                    const envId = workspace?.defaultEnvironmentId;\n                    if (environments !== undefined && environments !== null && typeof environments.mainDirectory === 'function' && typeof envId === 'string') {\n                        try { dirPath = environments.mainDirectory(envId); } catch { dirPath = undefined; }\n                    }\n                }\n                if (workspaceId === undefined || dirPath === undefined)\n                    return [];\n                return [{\n                        workspaceId,\n                        path: dirPath,\n                        title: workspace.title ?? dirPath,\n                        sessionIds: [...(workspace.sessionIds ?? [])].map(String),\n                    }];"
+    }
+  ]
+}

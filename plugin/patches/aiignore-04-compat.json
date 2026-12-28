@@ -1,0 +1,15 @@
+{
+  "id": "aiignore-04-compat",
+  "label": "aiignore 0.4 兼容：工作区目录改从 environments 解析",
+  "order": 120,
+  "target": "node_modules/dsh-aiignore/index.js",
+  "needsRestart": true,
+  "syntaxCheck": true,
+  "edits": [
+    {
+      "id": "workspace-path",
+      "find": "    if (typeof workspace.path !== 'string') continue;\n    try {\n      if (fs.statSync(workspace.path).isDirectory() === true) return workspace.path;\n    } catch {",
+      "replace": "    let dirPath = typeof workspace.path === 'string' ? workspace.path : undefined;\n    if (dirPath === undefined) {\n      const envTable = store !== null && typeof store === 'object' && store.tables !== undefined ? store.tables.environments : undefined;\n      const env = typeof workspace.defaultEnvironmentId === 'string' && envTable !== null && typeof envTable === 'object' ? envTable[workspace.defaultEnvironmentId] : undefined;\n      const res = env !== null && typeof env === 'object' && Array.isArray(env.resources) ? env.resources.find((r) => r !== null && typeof r === 'object' && r.kind === 'dir' && typeof r.path === 'string') : undefined;\n      dirPath = res !== null && typeof res === 'object' ? res.path : undefined;\n    }\n    if (typeof dirPath !== 'string') continue;\n    try {\n      if (fs.statSync(dirPath).isDirectory() === true) return dirPath;\n    } catch {"
+    }
+  ]
+}

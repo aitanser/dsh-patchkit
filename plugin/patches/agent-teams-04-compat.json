@@ -1,0 +1,29 @@
+{
+  "id": "agent-teams-04-compat",
+  "label": "agent-teams 0.4 兼容：Workspace.path -> environments 目录",
+  "order": 20,
+  "target": "node_modules/@nanmicoder/dsh-agent-teams/lib/index.js",
+  "needsRestart": true,
+  "edits": [
+    {
+      "id": "helper",
+      "find": "            return;\n        const webServer = authenticatedWebRoutes(rawWebServer, () => ctx.get('connection'));",
+      "replace": "            return;\n        // DSH 0.4 removed `Workspace.path`: the main directory now lives in the\n        // workspace's default environment. Resolve it through the registry, and\n        // treat a workspace without a resolvable directory as absent instead of\n        // letting `join(undefined, ...)` throw out of the route handler.\n        const workspaceDirectoryOf = (workspace) => {\n            const environments = workspaceRegistry.environments;\n            const id = workspace?.defaultEnvironmentId;\n            if (environments === undefined || id === undefined || typeof environments.mainDirectory !== 'function')\n                return undefined;\n            try {\n                return environments.mainDirectory(id);\n            }\n            catch {\n                return undefined;\n            }\n        };\n        const webServer = authenticatedWebRoutes(rawWebServer, () => ctx.get('connection'));"
+    },
+    {
+      "id": "state-route",
+      "find": "                const roots = workspaceRegistry.list().map((workspace) => ({\n                    workspace: workspace.title,\n                    // The panel audits the same current bytes as agent_teams_status, so it\n                    // cannot advertise a passing gate over a changed revision (#161).\n                    workspacePath: workspace.path,\n                    stateRoot: join(workspace.path, resolved.stateDir),\n                }));",
+      "replace": "                const roots = workspaceRegistry.list().flatMap((workspace) => {\n                    const directory = workspaceDirectoryOf(workspace);\n                    if (directory === undefined)\n                        return [];\n                    return [{\n                        workspace: workspace.title,\n                        // The panel audits the same current bytes as agent_teams_status, so it\n                        // cannot advertise a passing gate over a changed revision (#161).\n                        workspacePath: directory,\n                        stateRoot: join(directory, resolved.stateDir),\n                    }];\n                });"
+    },
+    {
+      "id": "fallback-loop",
+      "find": "            for (const ws of workspaceRegistry.list()) {\n                const stateRoot = join(ws.path, resolved.stateDir);",
+      "replace": "            for (const ws of workspaceRegistry.list()) {\n                const directory = workspaceDirectoryOf(ws);\n                if (directory === undefined)\n                    continue;\n                const stateRoot = join(directory, resolved.stateDir);"
+    },
+    {
+      "id": "fallback-ret",
+      "find": "                        return { workspace: ws.path, stateRoot, captain: liveCaptain };",
+      "replace": "                        return { workspace: directory, stateRoot, captain: liveCaptain };"
+    }
+  ]
+}
