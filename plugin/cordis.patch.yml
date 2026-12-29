@@ -3,4 +3,4 @@
 # 找不到再回退到上一级（开发形态）。
 - insert:
     - id: patchkit
-      name: 'dsh-patchkit'
+      name: '@aitanser/dsh-patchkit'

@@ -245,6 +245,7 @@ patch_register           → 提升为正式补丁
 | 只处理文本替换 | 不能注入逻辑、不能改结构 |
 | 提取是启发式的 | `patch_extract_strings` 只认「多语言字典对象」形态，复杂结构提取不到时手写更快 |
 | 仅测试于 Windows | macOS / Linux 未验证 |
+| **包名必须与 `cordis.patch.yml` 一致** | bundle 的 `cordis.patch.yml` 里 `name` 是装配时 `import` 的模块名，必须等于 `package.json` 的 `name`。写成裸名 `dsh-patchkit` 而包名是 `@aitanser/dsh-patchkit`，装完就是 `failed to import: Cannot find package 'dsh-patchkit'`：那一行不激活，插件页也看不到它。0.1.2 起两者统一为带 scope 的包名 |
 
 ---
 
