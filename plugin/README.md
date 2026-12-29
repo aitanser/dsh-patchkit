@@ -184,6 +184,25 @@ gh api repos/aitanser/dsh-patchkit/releases/latest --jq .tag_name
 若第 2 步能通，就是 CA 问题：用 `NODE_OPTIONS=--use-system-ca` 启动 DSH，或确保
 `gh` 已完成 `gh auth login`——工具会自己走回退，不需要改任何配置。
 
+### 体检：装了但不生效
+
+插件装了、插件页也显示，但功能没出现、左栏没图标？先跑一次体检：
+
+```
+patch_doctor
+```
+
+它会扫 profile 里所有带 `cordis.patch.yml` 的包，报四类问题，每条附一行修法：
+
+- `cordis.patch.yml` 里插入的模块名在 profile 里**解析不到** —— 最常见的是写了裸名，而包名带 scope（`dsh-trash` vs `@aitanser/dsh-trash`）。症状是装配 `failed to import`，插件行不激活。
+- `client.js` 里 `__ModuleLoader__.load({ id })` 与包名不一致 —— 加载器判定未注册后会重试，第二次撞 `duplicate factory registration`，界面元素不出现。
+- 同一个包被装成**两条路径**（裸名别名 / junction）—— icon 校验会报 `must remain inside its package directory`。
+- `engines.dsh` 不接受当前 DSH 版本 —— 启动时整条 bundle 被跳过。
+
+注意：bundle 里插入的 name 与包名不同**本身是合法的**（官方 `dsh-experimental-inspector-profile` 插的就是另一个包），所以判据是「能否解析到」，不是「是否同名」。
+
+另外 `patch_list` 的每条补丁现在带 `drift` 字段：`clean` 表示补丁还在位，`drifted` 表示上游重装已把文件覆盖 —— 这时别直接重放，先确认上游是不是换了实现。
+
 ### 应用
 
 ```

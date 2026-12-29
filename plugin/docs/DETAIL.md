@@ -12,13 +12,42 @@
 
 | 工具 | 作用 |
 |---|---|
-| `patch_list` | 列出所有补丁及其安装状态 |
+| `patch_list` | 列出所有补丁及其安装状态（含 `drift`：补丁是否还在位） |
+| `patch_doctor` | 体检已装 DSH 插件：patch 名解析不到、client id 与包名不一致、同一包多路径、engines 拒绝当前版本 |
 | `patch_apply` | 应用补丁（幂等；`find` 对不上就报 missing，不猜） |
 | `patch_register` | 注册新补丁（写入补丁目录） |
 | `patch_restore` | 从备份回滚（单个或全部） |
 | `patch_scan_ui` | 列出浏览器界面仍是纯英文的插件（无 zh locale、client bundle 无 CJK） |
 | `patch_extract_strings` | 从某个 client bundle 里提取候选 UI 字符串（key + 原文） |
 | `patch_draft` | 把一组替换写成**草稿**，落在 `patches/drafts/`，不会自动应用 |
+
+## 装载体检：doctor
+
+DSH 里「装了但不生效」几乎都是**静默失败** —— 插件页看着正常，就是不工作，也没有报错。`patch_doctor` 把这几种情况做成一次可重复的检查：
+
+| code | 判定 | 典型症状 |
+|---|---|---|
+| `patch-name-unresolved` | `cordis.patch.yml` 里 `insert[].name` 在 profile 的 `node_modules` 里解析不到 | 装配 `failed to import`，插件行不激活，插件页看不到 |
+| `client-id-mismatch` | `client.js` 里 `__ModuleLoader__.load({ id })` 与包名不同 | 加载器判定未注册并重试，撞 `duplicate factory registration`，左栏图标不出现 |
+| `duplicate-path` | 同一个包在 `node_modules` 下有多条路径（裸名别名 / junction） | icon 校验报 `must remain inside its package directory`，并可能重复注册 |
+| `engines-reject` | `engines.dsh` 不接受当前版本 | 启动时整条 bundle 被跳过 |
+
+有一处容易误判：**bundle 插入的 name 与包名不同是合法的**（官方 `dsh-experimental-inspector-profile` 插的就是 `dsh-experimental-inspector`）。所以判据不是「名字是否相同」，而是「这个名字能不能在 profile 里解析到」。同理，`duplicate-path` 也可能是两个作者的同名包，报告里会列出两条完整路径供人判断。
+
+`engines.dsh` 的比较是极简实现：只认 `||` 分组与 `>= > <= < =`、裸版本号；`^ ~ *` 这类写法会报成 `engines-unparsed`（无法自动比较），而不是猜一个结论。
+
+## 补丁漂移：drift
+
+`patch_list` 的每条补丁多一个 `drift` 字段，来自 `state/applied.json` 里记录的 `lastSha`：
+
+| 值 | 含义 |
+|---|---|
+| `clean` | 当前内容与上次应用后一致，补丁在位 |
+| `drifted` | 文件变了 —— 上游重装覆盖了它，或有人手工改过 |
+| `missing` | 目标文件不存在 |
+| `untracked` | 没有应用记录（从未跑过，或 state 被清） |
+
+看到 `drifted` 别直接 `patch_apply`：先确认上游是不是换了实现，再决定用 `patch_extract_strings` 重新提取 `find` 串，还是重写这条补丁。
 
 ## 自动翻译：草稿模式
 

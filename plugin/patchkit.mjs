@@ -37,6 +37,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -669,6 +670,238 @@ async function main() {
   console.log(formatHuman(result))
   if (result.patches.some((p) => p.wrote)) {
     console.log('\nReload the Web page to pick up client-side patches.')
+  }
+}
+
+/**
+ * 补丁漂移：目标文件当前内容与「上次成功应用时记下的 hash」是否一致。
+ *
+ *   clean      与记录一致，补丁还在位
+ *   drifted    文件变了 —— 上游重装覆盖，或有人手工改过
+ *   missing    目标文件根本不在
+ *   untracked  没有应用记录（补丁从未跑过，或 state 被清）
+ *
+ * 只比 hash 不看内容：patchkit 从不去猜上游改了什么。
+ */
+export function patchDriftOf(patch, profile) {
+  const dir = profileDir(profile)
+  if (!patch || !patch.target) return 'untracked'
+  const target = resolve(join(dir, patch.target))
+  if (!existsSync(target)) return 'missing'
+  const record = (loadState().files || {})[target]
+  if (!record || typeof record.lastSha !== 'string') return 'untracked'
+  const sha = createHash('sha256').update(readFileSync(target)).digest('hex')
+  return sha === record.lastSha ? 'clean' : 'drifted'
+}
+
+const CORDIS_NAME_RE = /^\s*name:\s*['"]?([^'"\s#]+)['"]?/m
+const CLIENT_ID_RE = /__ModuleLoader__\.load\(\s*\{\s*id:\s*['"]([^'"]+)['"]/
+
+function readJsonSafe(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** node_modules 下的一层/两层目录清单；不跟随 .pnpm 与 .bin。 */
+function listInstalledPackages(dir) {
+  const nm = join(dir, 'node_modules')
+  if (!existsSync(nm)) return []
+  const out = []
+  let names = []
+  try {
+    names = readdirSync(nm)
+  } catch {
+    return []
+  }
+  for (const name of names) {
+    if (name === '.bin' || name === '.pnpm' || name.startsWith('.')) continue
+    const full = join(nm, name)
+    let st
+    try {
+      st = lstatSync(full)
+    } catch {
+      continue
+    }
+    if (name.startsWith('@')) {
+      let subs = []
+      try {
+        subs = readdirSync(full)
+      } catch {
+        continue
+      }
+      for (const sub of subs) {
+        out.push({ path: join(full, sub), bare: sub, scope: name, link: st.isSymbolicLink() })
+      }
+    } else if (st.isDirectory() || st.isSymbolicLink()) {
+      out.push({ path: full, bare: name, scope: null, link: st.isSymbolicLink() })
+    }
+  }
+  return out
+}
+
+function parseVer(text) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(text).trim())
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+}
+
+function cmpVer(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+  }
+  return 0
+}
+
+/**
+ * 极简 semver 区间判定：支持 `||` 分组、空格分隔的 `>= > <= < =` 与裸版本号。
+ * 解析不了（`*`、`^`、`~`、预发布标签之外的复杂写法）返回 null —— 报告成“无法自动比较”，
+ * 而不是猜一个结论。预发布后缀按主版本号比较，够用来发现“整条 bundle 被拒”这种情况。
+ */
+function semverSatisfies(range, version) {
+  const v = parseVer(version)
+  if (!v) return null
+  let allParsed = true
+  for (const group of String(range).split('||')) {
+    const tokens = group.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0) continue
+    let ok = true
+    let parsed = true
+    for (const token of tokens) {
+      const m = /^(>=|<=|>|<|=)?\s*(.+)$/.exec(token)
+      const op = (m && m[1]) || '='
+      const target = parseVer(m ? m[2] : token)
+      if (!target) {
+        parsed = false
+        break
+      }
+      const c = cmpVer(v, target)
+      const pass = op === '>=' ? c >= 0 : op === '<=' ? c <= 0 : op === '>' ? c > 0 : op === '<' ? c < 0 : c === 0
+      if (!pass) {
+        ok = false
+        break
+      }
+    }
+    if (!parsed) {
+      allParsed = false
+      continue
+    }
+    if (ok) return true
+  }
+  return allParsed ? false : null
+}
+
+/**
+ * 装载体检：DSH 里「装了但不生效」几乎都落在这几类上。
+ *
+ *  1. bundle patch 里 `insert[].name` 与 package.json 的 name 不一致（裸名 / scope 缺失）
+ *     → 装配时 failed to import，插件行不激活，插件页看不到
+ *  2. client.js 里 `__ModuleLoader__.load({ id })` 与包名不一致
+ *     → 加载器判定未注册并重试，第二次撞 duplicate factory registration
+ *  3. 同一个包在 node_modules 下存在两条路径（别名 / junction）
+ *     → icon 校验判定越界，并可能重复注册
+ *  4. engines.dsh 与当前版本不匹配 → 启动时整条 bundle 被跳过
+ */
+export function doctor({ profile } = {}) {
+  const dir = profileDir(profile)
+  const packages = listInstalledPackages(dir)
+  const current = process.env.DSH_VERSION || null
+  const findings = []
+  let checked = 0
+
+  for (const item of packages) {
+    const pkgFile = join(item.path, 'package.json')
+    if (!existsSync(pkgFile)) continue
+    const pkg = readJsonSafe(pkgFile)
+    if (!pkg || typeof pkg.name !== 'string') continue
+
+    const pkgName = pkg.name
+    const patchFile = join(item.path, 'cordis.patch.yml')
+    const hasPatch = existsSync(patchFile)
+    if (!hasPatch && !pkg.dsh) continue
+    checked++
+
+    if (hasPatch) {
+      const declared = CORDIS_NAME_RE.exec(readFileSync(patchFile, 'utf8'))
+      const target = declared ? declared[1] : null
+      // bundle 可以插别家的模块（官方 inspector-profile 插的就是 dsh-experimental-inspector），
+      // 所以「与包名不同」本身不是问题；真正致命的是这个名字在 profile 里解析不到。
+      if (target && !target.startsWith('cordis:') && !target.startsWith('file:') && !target.startsWith('.')) {
+        const resolvable = existsSync(join(dir, 'node_modules', target, 'package.json'))
+        if (!resolvable) {
+          findings.push({
+            package: pkgName,
+            severity: 'blocker',
+            code: 'patch-name-unresolved',
+            file: relative(dir, patchFile),
+            message: `cordis.patch.yml 插入的模块 '${target}' 在 profile 里解析不到（包名是 '${pkgName}'）`,
+            fix: `把 name 改成实际存在的包名（这里多半就是 '${pkgName}'）；解析不到时装配 failed to import，插件行不激活`,
+          })
+        }
+      }
+    }
+
+    const clientFile = join(item.path, 'client.js')
+    if (existsSync(clientFile)) {
+      const id = CLIENT_ID_RE.exec(readFileSync(clientFile, 'utf8'))
+      if (id && id[1] !== pkgName) {
+        findings.push({
+          package: pkgName,
+          severity: 'blocker',
+          code: 'client-id-mismatch',
+          file: relative(dir, clientFile),
+          message: `client.js 注册的模块 id 是 '${id[1]}'，包名是 '${pkgName}'`,
+          fix: `把 __ModuleLoader__.load({ id }) 改成 '${pkgName}'；否则加载器判定未注册并重试，撞 duplicate factory registration`,
+        })
+      }
+    }
+
+    // 一对路径只报一次：让字典序靠后的那条承担报告，避免同一问题出现两遍。
+    const twins = packages.filter((o) => o !== item && o.bare === item.bare && o.path > item.path)
+    if (twins.length > 0) {
+      findings.push({
+        package: pkgName,
+        severity: 'warn',
+        code: 'duplicate-path',
+        file: relative(dir, item.path),
+        message: `同一包在 node_modules 下有多条路径：${[item, ...twins].map((o) => relative(dir, o.path)).join(' | ')}`,
+        fix: '只保留包名那条（scoped），删掉裸名别名/junction；双路径会让 icon 判定越界并触发重复注册',
+      })
+    }
+
+    const engines = pkg.engines && pkg.engines.dsh
+    if (typeof engines === 'string' && current) {
+      const verdict = semverSatisfies(engines, current)
+      if (verdict === false) {
+        findings.push({
+          package: pkgName,
+          severity: 'blocker',
+          code: 'engines-reject',
+          message: `engines.dsh = '${engines}' 不接受当前 DSH ${current}`,
+          fix: 'DSH 会拒绝该 bundle 并在启动时跳过它；放宽声明或升级插件',
+        })
+      } else if (verdict === null) {
+        findings.push({
+          package: pkgName,
+          severity: 'info',
+          code: 'engines-unparsed',
+          message: `engines.dsh = '${engines}' 无法与 ${current} 自动比较`,
+          fix: '手动确认这个范围是否覆盖当前版本',
+        })
+      }
+    }
+  }
+
+  const order = { blocker: 0, warn: 1, info: 2 }
+  findings.sort((a, b) => order[a.severity] - order[b.severity] || a.package.localeCompare(b.package))
+  return {
+    profileDir: dir,
+    dshVersion: current,
+    checked,
+    blockers: findings.filter((f) => f.severity === 'blocker').length,
+    warnings: findings.filter((f) => f.severity === 'warn').length,
+    findings,
   }
 }
 

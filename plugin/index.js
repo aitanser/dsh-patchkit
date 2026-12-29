@@ -110,12 +110,34 @@ export function apply(ctx, config) {
           installed: patch.target ? m.existsIn(dir, patch.target) : false,
           edits: Array.isArray(patch.edits) ? patch.edits.length : 0,
           needsRestart: patch.needsRestart === true,
+          drift: m.patchDriftOf(patch, dir),
           error: patch.__error ?? null,
         }))
         return { profileDir: dir, patches }
       },
     }),
   )
+
+  // 「装了但不生效」在 DSH 里几乎都是四条里的一条：bundle patch 的 name 与包名
+  // 不一致、client 模块 id 与包名不一致、同一个包被装成两条路径、engines.dsh 不匹配。
+  // 这些失败都是静默的（插件页往好看，只是不工作），所以把它们做成一次可重复的体检。
+  ctx.tools.register({
+    name: 'patch_doctor',
+    description:
+      'Diagnose installed DSH plugins that are present but not actually active. Checks: bundle patch name vs package name, client module id vs package name, duplicate install paths (aliases/junctions), engines.dsh. Returns findings sorted by severity (blocker/warn/info) with a one-line fix for each.',
+    parameters: {
+      type: 'object',
+      properties: {
+        profile: { type: 'string', description: 'Profile directory; defaults to the running profile.' },
+      },
+      additionalProperties: false,
+    },
+    output: textOutput({ type: 'object', properties: {} }),
+    execute: async (args) => {
+      const m = await kit()
+      return m.doctor({ profile: profileOf(args) })
+    },
+  })
 
   // Why the install can sit stale for weeks: the dependency is a fixed
   // `releases/latest/download/...tgz` URL, so the specifier never changes and
