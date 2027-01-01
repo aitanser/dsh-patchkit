@@ -192,14 +192,29 @@ gh api repos/aitanser/dsh-patchkit/releases/latest --jq .tag_name
 patch_doctor
 ```
 
-它会扫 profile 里所有带 `cordis.patch.yml` 的包，报四类问题，每条附一行修法：
+它会扫 profile 里所有带 `cordis.patch.yml` 或 `dsh` 清单字段的包，报五类问题，每条附一行修法：
 
 - `cordis.patch.yml` 里插入的模块名在 profile 里**解析不到** —— 最常见的是写了裸名，而包名带 scope（`dsh-trash` vs `@aitanser/dsh-trash`）。症状是装配 `failed to import`，插件行不激活。
 - `client.js` 里 `__ModuleLoader__.load({ id })` 与包名不一致 —— 加载器判定未注册后会重试，第二次撞 `duplicate factory registration`，界面元素不出现。
 - 同一个包被装成**两条路径**（裸名别名 / junction）—— icon 校验会报 `must remain inside its package directory`。
 - `engines.dsh` 不接受当前 DSH 版本 —— 启动时整条 bundle 被跳过。
+- **没写 `engines.dsh`、却用 `peerDependencies` 把 `@deepseek-ai/dsh-*` 钉成精确版本** —— 宿主一升级，peer 就不满足，同样整条拒载。官方 `dsh-subagent-claude-code`、`dsh-subagent-codex` 就是这样。这一类只能靠版本比对发现：装的是官方包，没人会想到去查 peer。
 
 注意：bundle 里插入的 name 与包名不同**本身是合法的**（官方 `dsh-experimental-inspector-profile` 插的就是另一个包），所以判据是「能否解析到」，不是「是否同名」。
+
+### 升级 DSH 之前先跑什么
+
+第 4、5 两类检查要用到**当前宿主版本**。宿主不一定导出 `DSH_VERSION`（实测 `0.4.0-rc.2` 就没有），所以工具会退一步读 `DSH_INSTALL_DIR` 里 `@deepseek-ai/dsh` 的 `package.json`。两处都拿不到时，体检表里会出现一条 `dsh-version-unknown`——**那不是可忽略的提示**，而是「版本未知，这两项其实没查」，升级前必须让它消失。
+
+升级前建议按这个顺序：
+
+```
+patch_doctor     # 有没有会被拒载的包（blocker 就是升级后一定少功能的那几个）
+patch_list       # drift 是不是 clean；upstream 若已发新版，补丁可能要重写
+patch_apply      # 装完新版之后再跑一次，把本地化打回去
+```
+
+`blocker` 那条如果是**官方包**（`@deepseek-ai/dsh-*`），修法是升级到与宿主同版本；如果是第三方包，先看去不去得了上游仓库，不然只能等。
 
 另外 `patch_list` 的每条补丁现在带 `drift` 字段：`clean` 表示补丁还在位，`drifted` 表示上游重装已把文件覆盖 —— 这时别直接重放，先确认上游是不是换了实现。
 

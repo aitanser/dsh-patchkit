@@ -793,6 +793,51 @@ function semverSatisfies(range, version) {
 }
 
 /**
+ * 当前宿主 DSH 的版本，取不到返回 null。
+ *
+ * 先看 `DSH_VERSION`；宿主并不总是导出它（实测 0.4.0-rc.2 就没有），所以再读
+ * `DSH_INSTALL_DIR` 里那个 `@deepseek-ai/dsh` 的 package.json —— 那是安装目录里
+ * 唯一带版本号且宿主自己一定会读到的位置。两处都拿不到就是 null，**调用方必须把它
+ * 当成要报告的结论**：版本未知时「会不会被拒载」是查不出来的，静默跳过等于假通过。
+ *
+ * @returns {string|null} 形如 `0.4.0-rc.2` 的版本串，或 null。
+ */
+export function dshVersion() {
+  const env = process.env.DSH_VERSION
+  if (typeof env === 'string' && env.trim() !== '') return env.trim()
+  const installDir = process.env.DSH_INSTALL_DIR
+  if (typeof installDir !== 'string' || installDir === '') return null
+  // 安装目录就是 @deepseek-ai/dsh 本身；多探一级 `..` 是为了容错被人指到 node_modules。
+  for (const candidate of [join(installDir, 'package.json'), join(installDir, '@deepseek-ai', 'dsh', 'package.json')]) {
+    const pkg = readJsonSafe(candidate)
+    if (pkg && pkg.name === '@deepseek-ai/dsh' && typeof pkg.version === 'string') return pkg.version
+    if (pkg && typeof pkg.version === 'string' && pkg.name === undefined) return pkg.version
+  }
+  return null
+}
+
+/**
+ * 把 package.json 里所有 `@deepseek-ai/dsh*` 的 peerDependencies 收成一行清单。
+ *
+ * 官方一部分包（如 subagent-claude-code / subagent-codex）**不写 `engines.dsh`**，
+ * 而是把每个 `@deepseek-ai/dsh-*` 钉成精确版本。宿主一变，peer 就不满足了，
+ * 结果同样是整条 bundle 被拒——只查 engines 会漏掉这一类。
+ *
+ * @param {object} pkg - 已解析的 package.json。
+ * @returns {{name: string, range: string}[]}
+ */
+export function peerDshRanges(pkg) {
+  const peer = (pkg && pkg.peerDependencies) || {}
+  const out = []
+  for (const [name, range] of Object.entries(peer)) {
+    if (!/^@deepseek-ai\/dsh(-|$)/.test(name)) continue
+    if (typeof range !== 'string') continue
+    out.push({ name, range })
+  }
+  return out
+}
+
+/**
  * 装载体检：DSH 里「装了但不生效」几乎都落在这几类上。
  *
  *  1. bundle patch 里 `insert[].name` 与 package.json 的 name 不一致（裸名 / scope 缺失）
@@ -802,11 +847,17 @@ function semverSatisfies(range, version) {
  *  3. 同一个包在 node_modules 下存在两条路径（别名 / junction）
  *     → icon 校验判定越界，并可能重复注册
  *  4. engines.dsh 与当前版本不匹配 → 启动时整条 bundle 被跳过
+ *  5. 不写 engines.dsh、改用 peerDependencies 钉 `@deepseek-ai/dsh-*` 的包（官方
+ *     subagent-claude-code / subagent-codex 就是这样）→ 宿主一升级，peer 不满足，
+ *     同样整条拒载。这一条只能靠版本比对发现：装的是官方包，却没人会去查 peer。
+ *
+ * 第 4、5 条都需要宿主版本。取不到版本时**报一条 info 而不是跳过**——体检表上
+ * 没有「版本未知」这一行，用户就会以为自己查过了。
  */
 export function doctor({ profile } = {}) {
   const dir = profileDir(profile)
   const packages = listInstalledPackages(dir)
-  const current = process.env.DSH_VERSION || null
+  const current = dshVersion()
   const findings = []
   let checked = 0
 
@@ -891,6 +942,42 @@ export function doctor({ profile } = {}) {
         })
       }
     }
+    // 没有 engines.dsh 的包用 peerDependencies 兜：它们把 @deepseek-ai/dsh-* 钉成
+    // 精确版本，宿主一变就整条拒载。两者都查过，才算回答了「这个版本能不能升」。
+    if (current && typeof engines !== 'string') {
+      const peers = peerDshRanges(pkg)
+      if (peers.length > 0) {
+        const verdicts = peers.map((p) => ({ ...p, verdict: semverSatisfies(p.range, current) }))
+        const rejected = verdicts.find((p) => p.verdict === false)
+        if (rejected) {
+          findings.push({
+            package: pkgName,
+            severity: 'blocker',
+            code: 'peer-reject',
+            message: `没有 engines.dsh，但 peerDependencies 把 '${rejected.name}' 钉在 '${rejected.range}'，不接受当前 DSH ${current}`,
+            fix: `升级到支持 ${current} 的这一版插件；peer 不满足时宿主会拒绝这条 bundle（症状是没有报错的「装了不生效」）`,
+          })
+        } else if (verdicts.every((p) => p.verdict === null)) {
+          findings.push({
+            package: pkgName,
+            severity: 'info',
+            code: 'peer-unparsed',
+            message: `peerDependencies（${peers.map((p) => p.name + '=' + p.range).join(', ')}）无法与 ${current} 自动比较`,
+            fix: '手动确认这些范围覆盖当前版本',
+          })
+        }
+      }
+    }
+  }
+
+  if (current === null) {
+    findings.push({
+      package: '-',
+      severity: 'info',
+      code: 'dsh-version-unknown',
+      message: '取不到当前 DSH 版本，engines.dsh 与 peerDependencies 两项检查被跳过',
+      fix: '设置 DSH_VERSION 后重跑；升级宿主之前这两项必须能跑，否则「拒载」是静默发生的',
+    })
   }
 
   const order = { blocker: 0, warn: 1, info: 2 }

@@ -118,13 +118,14 @@ export function apply(ctx, config) {
     }),
   )
 
-  // 「装了但不生效」在 DSH 里几乎都是四条里的一条：bundle patch 的 name 与包名
-  // 不一致、client 模块 id 与包名不一致、同一个包被装成两条路径、engines.dsh 不匹配。
+  // 「装了但不生效」在 DSH 里几乎都是五条里的一条：bundle patch 的 name 与包名
+  // 不一致、client 模块 id 与包名不一致、同一个包被装成两条路径、engines.dsh 不匹配、
+  // 以及没写 engines 却用 peerDependencies 钉死了 @deepseek-ai/dsh-* 的版本。
   // 这些失败都是静默的（插件页往好看，只是不工作），所以把它们做成一次可重复的体检。
   ctx.tools.register({
     name: 'patch_doctor',
     description:
-      'Diagnose installed DSH plugins that are present but not actually active. Checks: bundle patch name vs package name, client module id vs package name, duplicate install paths (aliases/junctions), engines.dsh. Returns findings sorted by severity (blocker/warn/info) with a one-line fix for each.',
+      'Diagnose installed DSH plugins that are present but not actually active. Checks: bundle patch name vs package name, client module id vs package name, duplicate install paths (aliases/junctions), engines.dsh, and pinned @deepseek-ai/dsh-* peer ranges (official packages that pin exact versions get refused after a DSH upgrade). Run it before upgrading DSH. Returns findings sorted by severity (blocker/warn/info) with a one-line fix for each.',
     parameters: {
       type: 'object',
       properties: {

@@ -20,8 +20,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const KIT = path.resolve(path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, '$1'), '..');
+// 必须用 fileURLToPath：`.pathname` 会把非 ASCII 目录名百分号编码，仓库路径里有中文时直接找不到文件。
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MOD = path.join(KIT, 'patchkit.mjs');
 
 let pass = 0;
@@ -192,6 +194,86 @@ await probe('runPatches(dry)', () => {
 
   const totalAlready = list.reduce((s, p) => s + (p.already || 0), 0);
   return `${list.length} 个补丁，已应用 ${totalAlready} 处，失配 0`;
+});
+
+// ---- 体检：版本探测与拒载判定 ---------------------------------------------
+//
+// 这两项是 0.1.4 新加的：只查 engines.dsh 会漏掉「用 peerDependencies 钉死
+// @deepseek-ai/dsh-*」的官方包，而宿主版本取不到时旧代码是静默跳过的。
+
+await probe('dshVersion', () => {
+  const saved = process.env.DSH_VERSION;
+  process.env.DSH_VERSION = '0.4.1-test';
+  const fromEnv = kit.dshVersion();
+  if (fromEnv !== '0.4.1-test') throw new Error('DSH_VERSION 没有被优先采用');
+  if (saved === undefined) delete process.env.DSH_VERSION; else process.env.DSH_VERSION = saved;
+
+  // 回退路径：宿主没导出 DSH_VERSION 时读 DSH_INSTALL_DIR 里 @deepseek-ai/dsh 的 package.json。
+  // 用临时目录模拟那个安装目录，避免依赖真实 app.asar（纯 node 读不了）。
+  const savedDir = process.env.DSH_INSTALL_DIR;
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-patchkit-ver-'));
+  fs.writeFileSync(path.join(fake, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.4.0-rc.2' }));
+  process.env.DSH_INSTALL_DIR = fake;
+  let fromDir;
+  try {
+    fromDir = kit.dshVersion();
+  } finally {
+    if (savedDir === undefined) delete process.env.DSH_INSTALL_DIR; else process.env.DSH_INSTALL_DIR = savedDir;
+    fs.rmSync(fake, { recursive: true, force: true });
+  }
+  if (fromDir !== '0.4.0-rc.2') throw new Error('DSH_INSTALL_DIR 回退没生效，拿到 ' + String(fromDir));
+
+  const real = kit.dshVersion();
+  // 纯 node 读不了 app.asar，所以这里只要求「字符串或 null」——null 时 doctor 会报 info，不是静默。
+  if (real !== null && typeof real !== 'string') throw new Error('返回值既不是字符串也不是 null');
+  return 'env 优先、安装目录回退可用；真实环境=' + (real ?? '取不到（会报 dsh-version-unknown）');
+});
+
+await probe('peerDshRanges', () => {
+  const rows = kit.peerDshRanges({
+    peerDependencies: {
+      '@deepseek-ai/dsh-session': '0.4.0-rc.2',
+      '@deepseek-ai/dsh-llm': '^0.4.0',
+      react: '^19.0.0',
+      '@deepseek-ai/cordis': '~4.3.0',
+    },
+  });
+  if (rows.length !== 2) throw new Error('应只收 @deepseek-ai/dsh / dsh-*，实际收到 ' + rows.length + ' 条');
+  if (rows.some((r) => typeof r.range !== 'string')) throw new Error('range 丢了');
+  return rows.map((r) => r.name).join(',');
+});
+
+await probe('doctor(合成 profile)', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-patchkit-doctor-'));
+  const mk = (name, manifest) => {
+    const dir = path.join(base, 'node_modules', ...name.split('/'));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest));
+    fs.writeFileSync(path.join(dir, 'cordis.patch.yml'), "- insert:\n    - id: x\n      name: '" + name + "'\n");
+  };
+  mk('fake-engines-old', { name: 'fake-engines-old', engines: { dsh: '>=0.3.0 <0.4.0' }, dsh: { bundle: {} } });
+  mk('@fake/scoped-peer', {
+    name: '@fake/scoped-peer',
+    dsh: { bundle: {} },
+    peerDependencies: { '@deepseek-ai/dsh-session': '0.4.0-rc.2' },
+  });
+
+  const saved = process.env.DSH_VERSION;
+  process.env.DSH_VERSION = '0.4.1-alpha.2';
+  let out;
+  try {
+    out = kit.doctor({ profile: base });
+  } finally {
+    if (saved === undefined) delete process.env.DSH_VERSION; else process.env.DSH_VERSION = saved;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+
+  if (out.dshVersion !== '0.4.1-alpha.2') throw new Error('doctor 没用上 DSH_VERSION');
+  const codes = out.findings.map((f) => f.code);
+  if (!codes.includes('engines-reject')) throw new Error('没报 engines-reject：' + codes.join(','));
+  if (!codes.includes('peer-reject')) throw new Error('没报 peer-reject：' + codes.join(','));
+  if (out.blockers !== 2) throw new Error('blocker 应为 2，实际 ' + out.blockers);
+  return `blocker=${out.blockers} codes=${codes.join(',')}`;
 });
 
 // ---- 明确跳过 -----------------------------------------------------------
