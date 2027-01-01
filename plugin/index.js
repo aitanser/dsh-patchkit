@@ -118,14 +118,16 @@ export function apply(ctx, config) {
     }),
   )
 
-  // 「装了但不生效」在 DSH 里几乎都是五条里的一条：bundle patch 的 name 与包名
+  // 「装了但不生效」在 DSH 里几乎都是这几条里的一条：bundle patch 的 name 与包名
   // 不一致、client 模块 id 与包名不一致、同一个包被装成两条路径、engines.dsh 不匹配、
-  // 以及没写 engines 却用 peerDependencies 钉死了 @deepseek-ai/dsh-* 的版本。
+  // 没写 engines 却用 peerDependencies 钉死了 @deepseek-ai/dsh-* 的版本，
+  // 以及两类「清单对清单」的问题：清单登记了但没装（装配被整条跳过）、
+  // 装了但没登记（管理器随后摘条目时就会留下半移除状态）。
   // 这些失败都是静默的（插件页往好看，只是不工作），所以把它们做成一次可重复的体检。
   ctx.tools.register({
     name: 'patch_doctor',
     description:
-      'Diagnose installed DSH plugins that are present but not actually active. Checks: bundle patch name vs package name, client module id vs package name, duplicate install paths (aliases/junctions), engines.dsh, and pinned @deepseek-ai/dsh-* peer ranges (official packages that pin exact versions get refused after a DSH upgrade). Run it before upgrading DSH. Returns findings sorted by severity (blocker/warn/info) with a one-line fix for each.',
+      'Diagnose installed DSH plugins that are present but not actually active. Per-package checks: bundle patch name vs package name, client module id vs package name, duplicate install paths (aliases/junctions), engines.dsh, pinned @deepseek-ai/dsh-* peer ranges, and each patch\'s declared upstream version (`for`) vs what is installed. Profile-level checks: a bundle listed in dsh.profile.bundles but missing from node_modules, and a bundle-patching package installed and depended on but absent from that list (the half-removed shape behind a failed in-place update). Run it before upgrading DSH. Returns findings sorted by severity (blocker/warn/info) with a one-line fix for each.',
     parameters: {
       type: 'object',
       properties: {

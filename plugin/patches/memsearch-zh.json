@@ -2,6 +2,7 @@
   "id": "memsearch-zh",
   "label": "MemSearch 面板中文化",
   "order": 10,
+  "for": "@zilliz/memsearch-dsh@0.1.16",
   "target": "node_modules/@zilliz/memsearch-dsh/client.js",
   "needsRestart": false,
   "syntaxCheck": false,

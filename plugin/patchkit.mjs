@@ -854,6 +854,148 @@ export function peerDshRanges(pkg) {
  * 第 4、5 条都需要宿主版本。取不到版本时**报一条 info 而不是跳过**——体检表上
  * 没有「版本未知」这一行，用户就会以为自己查过了。
  */
+/**
+ * 装配一致性：文件系统能证明的那一类「装了但不生效」。
+ *
+ * 这一组检查来自一次真实事故：插件页点更新时，管理器先把条目从
+ * `dsh.profile.bundles` 里摘掉，再去 `pnpm remove`，第二步失败就留下
+ * 「依赖还在、条目没了」的状态——插件页看起来装着，重启后却整条不装配，
+ * 而且没有任何报错。静态看单包永远发现不了，必须拿清单对清单。
+ *
+ * @param {string} dir profile 根
+ * @returns {Array<object>} findings
+ */
+function assemblyFindings(dir) {
+  const out = []
+  const manifestFile = join(dir, 'package.json')
+  if (!existsSync(manifestFile)) return out
+  const manifest = readJsonSafe(manifestFile)
+  if (!manifest) return out
+
+  const bundles = Array.isArray(manifest.dsh?.profile?.bundles) ? manifest.dsh.profile.bundles : null
+  const deps = manifest.dependencies && typeof manifest.dependencies === 'object' ? manifest.dependencies : {}
+
+  if (bundles) {
+    const declared = new Set(bundles)
+    for (const name of bundles) {
+      if (typeof name !== 'string') continue
+      // 官方包由宿主安装目录提供（asar 内），profile 的 node_modules 里本来就可能没有，
+      // 也不能靠 fs 去枚举。只对第三方包做这条判断，否则一开跑就是十几条误报。
+      if (name.startsWith('@deepseek-ai/')) continue
+      if (existsSync(join(dir, 'node_modules', name, 'package.json'))) continue
+      out.push({
+        package: name,
+        severity: 'blocker',
+        code: 'bundle-not-installed',
+        file: 'package.json',
+        message: `dsh.profile.bundles 里登记了 '${name}'，但 profile 的 node_modules 里没有它`,
+        fix: '该条目装配时解析不到，整条被跳过；重新安装这个包，或把它从 bundles 里删掉',
+      })
+    }
+    // 反向：装了、也在 dependencies 里、自带 bundle 补丁，却不在 bundles 清单里。
+    // 这种包能在某些路径下被加载、也能在另一些路径下不加载——正是「半移除」的形态。
+    for (const name of Object.keys(deps)) {
+      if (name.startsWith('@deepseek-ai/')) continue
+      if (declared.has(name)) continue
+      const pkgFile = join(dir, 'node_modules', name, 'package.json')
+      if (!existsSync(pkgFile)) continue
+      const pkg = readJsonSafe(pkgFile)
+      if (!pkg || !pkg.dsh || !pkg.dsh.bundle) continue
+      out.push({
+        package: name,
+        severity: 'warn',
+        code: 'bundle-not-registered',
+        file: 'package.json',
+        message: `'${name}' 自带 bundle 补丁、也装在了 dependencies 里，但 dsh.profile.bundles 清单里没有它`,
+        fix: '补进 bundles（管理器只认清单里的条目，否则更新/卸载都走不通）；若确实不想装配，就从 dependencies 移除',
+      })
+    }
+  }
+
+  // 注意：这里刻意不检查「cordis.patch.yml 里又插了一次同名的 bundle」。
+  // patch 里的 `- id: x / name: y` 既可能是新的 insert，也可能是对**已存在条目**的
+  // 字段覆盖（改 config 就是这种形态），纯文本无法可靠区分——实测在本机 profile 上
+  // 会把 dsh-better-sidebar 的正常覆盖报成双挂载。宁可少一条检查，也不留一条假账。
+  return out
+}
+
+/**
+ * 补丁声明的上游版本（`for` 字段）与实装版本对不对得上。
+ *
+ * 补丁靠精确字符串替换，上游一改文案就失效。`for` 让补丁自己说明「我是按哪一版
+ * 写的」，于是升级上游插件之后能立刻看出「这条该复核了」，而不是等某天发现界面
+ * 又变回英文。
+ *
+ * 写法：`"for": "dsh-aiignore@0.38.3"`（也可以给范围：`">=0.38.3"`、`"^0.38.0"`）。
+ *
+ * @param {string} dir profile 根
+ * @returns {Array<object>} findings
+ */
+function patchForFindings(dir) {
+  const out = []
+  let patches = []
+  try {
+    patches = loadPatches()
+  } catch {
+    return out
+  }
+
+  // 按目标包分组：一个包没装时只报一次，而不是它的每条补丁各报一次。
+  const groups = new Map()
+  for (const patch of patches) {
+    const spec = parsePatchFor(patch.for)
+    if (!spec) continue
+    if (!groups.has(spec.pkg)) groups.set(spec.pkg, [])
+    groups.get(spec.pkg).push({ patch, range: spec.range })
+  }
+
+  for (const [pkg, items] of groups) {
+    const pkgFile = join(dir, 'node_modules', pkg, 'package.json')
+    if (!existsSync(pkgFile)) {
+      out.push({
+        package: pkg,
+        severity: 'warn',
+        code: 'patch-for-missing',
+        message: `${items.length} 条补丁声明适用于 '${pkg}'（${items.map((i) => i.patch.id).join(', ')}），但 profile 里没装这个包`,
+        fix: '装上它，或把这几条补丁的 for 字段去掉/改掉；包不在时这些补丁本来也打不上',
+      })
+      continue
+    }
+    const meta = readJsonSafe(pkgFile)
+    const installed = meta && typeof meta.version === 'string' ? meta.version : null
+    if (!installed) continue
+    for (const { patch, range } of items) {
+      const verdict = range === '*' ? true : semverSatisfies(range, installed)
+      if (verdict === true) continue
+      out.push({
+        package: pkg,
+        severity: verdict === false ? 'warn' : 'info',
+        code: verdict === false ? 'patch-for-drift' : 'patch-for-unparsed',
+        file: relative(dir, join(PATCH_DIR, patch.id + '.json')),
+        message: verdict === false
+          ? `补丁 '${patch.id}' 是按 '${pkg}@${range}' 写的，当前装的是 ${installed}`
+          : `补丁 '${patch.id}' 的 for='${patch.for}' 无法与实装版本 ${installed} 自动比较`,
+        fix: '上游改过目标文件时这条会 MISSING（patch_list 可见）；复核通过就把 for 改成当前版本，免得每次都提',
+      })
+    }
+  }
+  return out
+}
+
+/** 解析补丁的 `for` 字段：字符串 `pkg@range` 或 `{ package, range }`。 */
+function parsePatchFor(spec) {
+  if (typeof spec === 'string' && spec.trim() !== '') {
+    const text = spec.trim()
+    const at = text.lastIndexOf('@')
+    if (at > 0) return { pkg: text.slice(0, at), range: text.slice(at + 1) || '*' }
+    return { pkg: text, range: '*' }
+  }
+  if (spec && typeof spec === 'object' && typeof spec.package === 'string') {
+    return { pkg: spec.package, range: typeof spec.range === 'string' ? spec.range : '*' }
+  }
+  return null
+}
+
 export function doctor({ profile } = {}) {
   const dir = profileDir(profile)
   const packages = listInstalledPackages(dir)
@@ -979,6 +1121,11 @@ export function doctor({ profile } = {}) {
       fix: '设置 DSH_VERSION 后重跑；升级宿主之前这两项必须能跑，否则「拒载」是静默发生的',
     })
   }
+
+  // 单包检查只能回答「这个包自己有没有毛病」。下面两组是清单对清单：
+  // 一组查 profile 的装配一致性（半移除、双挂载），一组查补丁与上游版本的关系。
+  findings.push(...assemblyFindings(dir))
+  findings.push(...patchForFindings(dir))
 
   const order = { blocker: 0, warn: 1, info: 2 }
   findings.sort((a, b) => order[a.severity] - order[b.severity] || a.package.localeCompare(b.package))

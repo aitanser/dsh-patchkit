@@ -2,6 +2,7 @@
   "id": "aiignore-locale",
   "label": "AIignore 面板本地化修复",
   "order": 20,
+  "for": "dsh-aiignore@0.38.3",
   "target": "node_modules/dsh-aiignore/client.js",
   "needsRestart": false,
   "syntaxCheck": true,

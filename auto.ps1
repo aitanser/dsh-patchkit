@@ -30,11 +30,22 @@ if (-not (Test-Path $kit)) {
     exit 1
 }
 
-# DSH's bundled node, falling back to whatever node is on PATH.
-$node = 'C:\Users\luo\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
-if (-not (Test-Path $node)) {
+# Node 解析顺序：DSH_NODE（显式覆盖）→ PATH 上的 node → DSH 自带运行时的常见位置。
+# 这里刻意不写死任何本机绝对路径：这份脚本要能在别的机器上直接跑，
+# 也不该把某台机器的用户名带进公开仓库。
+$node = $env:DSH_NODE
+if (-not $node) {
     $cmd = Get-Command node -ErrorAction SilentlyContinue
     if ($cmd) { $node = $cmd.Source }
+}
+if (-not $node) {
+    $candidates = @(
+        (Join-Path $env:USERPROFILE '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\bin\node.exe')
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { $node = $candidate; break }
+    }
 }
 if (-not $node) {
     Write-Log ("{0} SKIP no node executable" -f (Get-Date -Format s))

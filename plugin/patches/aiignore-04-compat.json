@@ -2,6 +2,7 @@
   "id": "aiignore-04-compat",
   "label": "aiignore 0.4 兼容：工作区目录改从 environments 解析",
   "order": 120,
+  "for": "dsh-aiignore@0.38.3",
   "target": "node_modules/dsh-aiignore/index.js",
   "needsRestart": true,
   "syntaxCheck": true,

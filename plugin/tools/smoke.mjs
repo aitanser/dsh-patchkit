@@ -257,6 +257,18 @@ await probe('doctor(合成 profile)', () => {
     dsh: { bundle: {} },
     peerDependencies: { '@deepseek-ai/dsh-session': '0.4.0-rc.2' },
   });
+  // 装了、有 dsh.bundle、也在 dependencies，但清单里没登记 —— 「半移除」的形态
+  mk('fake-unregistered', { name: 'fake-unregistered', version: '1.0.0', dsh: { bundle: {} } });
+  // 清单里登记了、但根本没装
+  // （ghost-third-party 只写进下面的 bundles，不落 node_modules）
+  // 补丁 for 声明与实际版本不符（真实补丁里 aiignore 两条声明 0.38.3）
+  mk('dsh-aiignore', { name: 'dsh-aiignore', version: '0.0.1', dsh: { bundle: {} } });
+
+  fs.writeFileSync(path.join(base, 'package.json'), JSON.stringify({
+    name: 'fake-profile',
+    dependencies: { 'fake-unregistered': '1.0.0', 'fake-engines-old': '1.0.0' },
+    dsh: { profile: { bundles: ['fake-engines-old', 'ghost-third-party'] } },
+  }));
 
   const saved = process.env.DSH_VERSION;
   process.env.DSH_VERSION = '0.4.1-alpha.2';
@@ -272,7 +284,12 @@ await probe('doctor(合成 profile)', () => {
   const codes = out.findings.map((f) => f.code);
   if (!codes.includes('engines-reject')) throw new Error('没报 engines-reject：' + codes.join(','));
   if (!codes.includes('peer-reject')) throw new Error('没报 peer-reject：' + codes.join(','));
-  if (out.blockers !== 2) throw new Error('blocker 应为 2，实际 ' + out.blockers);
+  // 装配一致性：清单登记了没装 / 装了没登记，两种都要抓
+  if (!codes.includes('bundle-not-installed')) throw new Error('没报 bundle-not-installed：' + codes.join(','));
+  if (!codes.includes('bundle-not-registered')) throw new Error('没报 bundle-not-registered：' + codes.join(','));
+  // 补丁声明的上游版本与实际安装不符
+  if (!codes.includes('patch-for-drift')) throw new Error('没报 patch-for-drift：' + codes.join(','));
+  if (out.blockers !== 3) throw new Error('blocker 应为 3（engines/peer/bundle-not-installed），实际 ' + out.blockers);
   return `blocker=${out.blockers} codes=${codes.join(',')}`;
 });
 

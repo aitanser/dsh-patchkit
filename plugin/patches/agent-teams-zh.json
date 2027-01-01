@@ -2,6 +2,7 @@
   "id": "agent-teams-zh",
   "label": "agent-teams 命令描述中文化",
   "order": 30,
+  "for": "@nanmicoder/dsh-agent-teams@0.1.34",
   "target": "node_modules/@nanmicoder/dsh-agent-teams/lib/command.js",
   "needsRestart": true,
   "syntaxCheck": false,

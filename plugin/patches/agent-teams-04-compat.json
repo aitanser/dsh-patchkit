@@ -2,6 +2,7 @@
   "id": "agent-teams-04-compat",
   "label": "agent-teams 0.4 兼容：Workspace.path -> environments 目录",
   "order": 20,
+  "for": "@nanmicoder/dsh-agent-teams@0.1.34",
   "target": "node_modules/@nanmicoder/dsh-agent-teams/lib/index.js",
   "needsRestart": true,
   "edits": [

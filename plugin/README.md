@@ -60,6 +60,13 @@
 
 ---
 
+## 0.1.5 变了什么
+
+- **体检多了三根探针**：`dsh.profile.bundles` 与 `node_modules` 的互相核对（`bundle-not-installed` / `bundle-not-registered`），以及补丁 `for` 声明与实装版本的比对（`patch-for-drift`）。前两者覆盖「管理器更新到一半失败、留下半移除状态」这种静默故障，后者覆盖「上游升版后补丁该复核了」。
+- **补丁支持 `for` 字段**：写明按哪一版上游写的，升级时自动提示复核。存量补丁不写也能用。
+- **`auto.ps1` 不再写死本机路径**：node 按 `DSH_NODE` → `PATH` → 两处常见安装位置的顺序解析，因此换机器、换用户名都能直接跑。
+- **故意没做**：「`cordis.patch.yml` 里是否重复挂载了同一个 bundle」。patch 里的 `- id: x / name: y` 既可能是新增 insert，也可能是对已存在条目的字段覆盖（改 config 就是这个形态），纯文本分不开；实测在本机 profile 上会把 `dsh-better-sidebar` 的正常覆盖误报成双挂载。**一条会误报的检查比没有检查更坏**，所以这一项留给人看。
+
 ## 什么时候用得上
 
 | 你的情况 | 能用 |
@@ -113,6 +120,27 @@
 **加一个补丁 = 丢一个 JSON 文件进去**。定时任务、watcher、DSH 插件三者自动拾取，不需要改任何代码。
 
 **`target` 是相对 profile 的路径**，不写绝对路径——换个 profile 不用改补丁。
+
+### 补丁的 `for` 字段：写明它按哪一版上游写的
+
+补丁靠**精确字符串**替换，上游一改文案就失配。加一个 `for` 字段，补丁自己就能说明「我是按哪一版写的」：
+
+```json
+{
+  "id": "aiignore-locale",
+  "label": "AIignore 面板本地化修复",
+  "for": "dsh-aiignore@0.38.3",
+  "target": "node_modules/dsh-aiignore/client.js",
+  "edits": [ ... ]
+}
+```
+
+- 写精确版本（`dsh-aiignore@0.38.3`）表示「只在这一版上验证过」；实际装的版本不同时，`patch_doctor` 会给一条 `patch-for-drift` warn，提醒你复核。
+- 确认过新版仍然适用，就把 `for` 改成当前版本，免得每次体检都提。
+- 也接受范围写法（`>=0.38.3`、`^0.38.0`）。
+- 不写 `for` 就不检查——**存量补丁不必改**，新写的建议都带上。
+
+这条的价值在升级那一刻：`patch_doctor` 会直接告诉你「哪几条补丁是按旧版写的」，而不是等界面又变回英文才发现。
 
 ---
 
@@ -192,13 +220,19 @@ gh api repos/aitanser/dsh-patchkit/releases/latest --jq .tag_name
 patch_doctor
 ```
 
-它会扫 profile 里所有带 `cordis.patch.yml` 或 `dsh` 清单字段的包，报五类问题，每条附一行修法：
+它会扫 profile 里所有带 `cordis.patch.yml` 或 `dsh` 清单字段的包，报八类问题，每条附一行修法：
 
 - `cordis.patch.yml` 里插入的模块名在 profile 里**解析不到** —— 最常见的是写了裸名，而包名带 scope（`dsh-trash` vs `@aitanser/dsh-trash`）。症状是装配 `failed to import`，插件行不激活。
 - `client.js` 里 `__ModuleLoader__.load({ id })` 与包名不一致 —— 加载器判定未注册后会重试，第二次撞 `duplicate factory registration`，界面元素不出现。
 - 同一个包被装成**两条路径**（裸名别名 / junction）—— icon 校验会报 `must remain inside its package directory`。
 - `engines.dsh` 不接受当前 DSH 版本 —— 启动时整条 bundle 被跳过。
 - **没写 `engines.dsh`、却用 `peerDependencies` 把 `@deepseek-ai/dsh-*` 钉成精确版本** —— 宿主一升级，peer 就不满足，同样整条拒载。官方 `dsh-subagent-claude-code`、`dsh-subagent-codex` 就是这样。这一类只能靠版本比对发现：装的是官方包，没人会想到去查 peer。
+
+后三类是**清单对清单**的检查（0.1.5 新增）。单看任何一个包都正常，只有拿清单互相对照才看得出来：
+
+- **`dsh.profile.bundles` 登记了、`node_modules` 里却没有**（`bundle-not-installed`，blocker）—— 装配时解析不到，整条被跳过。官方包（`@deepseek-ai/*`）由宿主安装目录提供，不在 profile 里是正常的，所以这一类只看第三方包。
+- **装了、`dependencies` 里也有、自带 bundle 补丁，却不在 `dsh.profile.bundles` 里**（`bundle-not-registered`，warn）—— 这是**半移除**状态：管理器更新插件时先把清单条目摘掉、再去删包，第二步失败就停在这里。插件页看起来一切正常，重启后整条不装配，而且不报错。
+- **补丁声明的上游版本与实际安装不符**（`patch-for-drift`，warn）—— 见下面「补丁的 `for` 字段」。
 
 注意：bundle 里插入的 name 与包名不同**本身是合法的**（官方 `dsh-experimental-inspector-profile` 插的就是另一个包），所以判据是「能否解析到」，不是「是否同名」。
 

@@ -2,6 +2,7 @@
   "id": "notify-04-compat",
   "label": "notify 0.4 兼容：工作区列表改从 environments 取目录",
   "order": 130,
+  "for": "dsh-notify-plugin@1.5.5",
   "target": "node_modules/dsh-notify-plugin/lib/host-interaction.js",
   "needsRestart": true,
   "syntaxCheck": true,
